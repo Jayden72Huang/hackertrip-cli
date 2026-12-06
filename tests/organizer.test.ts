@@ -4,7 +4,9 @@ import { mkdtempSync, rmSync, writeFileSync, readdirSync, readFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { resolveSyncUrl } from '../lib/login.mjs';
 
+const cliRuntime = process.versions.bun ? "node" : process.execPath;
 const cli = resolve(import.meta.dirname, '../bin/hackertrip.mjs');
 const form = { name: 'CLI contract test', city: '线上', startDate: '2026-11-03', endDate: '2026-11-04', website: 'https://example.com', registrationStartTime: '09:00', agenda: [{ date: '2026-11-03', time: '09:00', title: '开始' }], live: { channelsName: '测试', sessions: [] }, relayRequested: true, relaySignalType: 'director', relayConsent: true };
 
@@ -19,7 +21,7 @@ function run(event: object, flags: string[] = [], mode = 'success', command = 's
       console.log('REQUEST:'+JSON.stringify({url, body:JSON.parse(opts.body), headers:opts.headers}));
       return {ok:${mode !== 'http-error'}, status:${mode === 'http-error' ? 503 : 200}, json:async()=>(${mode === 'legacy' ? "{ok:true,id:'synthetic-draft',status:'pending_manual_review'}" : mode === 'rejected' ? "{ok:false,code:'BAD_SUBMIT_KEY',message:'invalid key'}" : "{ok:true,id:'synthetic-draft',status:'pending_submission',items:[{id:'synthetic-draft',name:'查询测试',status:'pending_submission',missing:['封面'],note:'请补充资料'}]}"})};
     };`;
-    const result = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(hook), cli, command, '--organizer-no', 'HT-TEST', '--submit-key', 'synthetic-key', '--from', file, ...flags], { encoding: 'utf8', env: { ...process.env, HACKERTRIP_EVENT_URL: '', HACKERTRIP_ORGANIZER_NO: '', HACKERTRIP_SUBMIT_KEY: '' } });
+    const result = spawnSync(cliRuntime, ['--import', 'data:text/javascript,' + encodeURIComponent(hook), cli, command, '--organizer-no', 'HT-TEST', '--submit-key', 'synthetic-key', '--from', file, ...flags], { encoding: 'utf8', env: { ...process.env, HACKERTRIP_EVENT_URL: '', HACKERTRIP_ORGANIZER_NO: '', HACKERTRIP_SUBMIT_KEY: '', HACKERTRIP_SYNC_TOKEN: '' } });
     const line = result.stdout.split('\n').find(value => value.startsWith('REQUEST:'));
     return { ...result, request: line ? JSON.parse(line.slice(8)) : null };
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -28,12 +30,62 @@ function run(event: object, flags: string[] = [], mode = 'success', command = 's
 test('current mini-program template retains fields and uses built-in endpoint', () => {
   const r = run(form);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.request.url, /\/eventSync$/);
+  assert.equal(r.request.url, 'https://hackertrip-pgsql-d5e5tt2fe86e9c6-1445960691.ap-shanghai.app.tcloudbase.com/eventSync');
   assert.equal(r.request.body.organizerNo, 'HT-TEST');
   assert.equal(r.request.body.submitKey, 'synthetic-key');
   const { relayRequested, relaySignalType, relayConsent, ...rest } = form;
   assert.deepEqual(r.request.body.event, { ...rest, live: { ...form.live, relayRequested, relaySignalType, relayConsent } });
   assert.match(r.stdout, /synthetic-draft/);
+});
+
+test('use PG for a saved built-in pairing URL and preserve explicit or custom URLs', () => {
+  const old = 'https://test-1-d8gn28apcbf409627-1445960691.ap-shanghai.app.tcloudbase.com/pairSync';
+  const pg = 'https://hackertrip-pgsql-d5e5tt2fe86e9c6-1445960691.ap-shanghai.app.tcloudbase.com/pairSync';
+  const previous = process.env.HACKERTRIP_SYNC_URL;
+  try {
+    delete process.env.HACKERTRIP_SYNC_URL;
+    assert.equal(resolveSyncUrl(), pg);
+    assert.equal(resolveSyncUrl(old), pg);
+    assert.equal(resolveSyncUrl('https://fixture.invalid/pairSync'), 'https://fixture.invalid/pairSync');
+    process.env.HACKERTRIP_SYNC_URL = old;
+    assert.equal(resolveSyncUrl(), old);
+  } finally {
+    if (previous === undefined) delete process.env.HACKERTRIP_SYNC_URL;
+    else process.env.HACKERTRIP_SYNC_URL = previous;
+  }
+});
+
+function runOps(args: string[], response: object) {
+  const hook = `globalThis.fetch = async (url, opts) => {
+    console.log('REQUEST:'+JSON.stringify({url,body:JSON.parse(opts.body)}));
+    return {json:async()=>(${JSON.stringify(response)})};
+  }`;
+  const result = spawnSync(cliRuntime, ['--import', 'data:text/javascript,' + encodeURIComponent(hook), cli, 'ops', ...args],
+    {encoding:'utf8',env:{...process.env,HACKERTRIP_OPS_TOKEN:'fixture-ops',HACKERTRIP_OPS_URL:''}});
+  const line = result.stdout.split('\n').find(value=>value.startsWith('REQUEST:'));
+  return {...result,request:line ? JSON.parse(line.slice(8)) : null};
+}
+
+test('operations use the PG route and show the version an operator must confirm', () => {
+  const r = runOps(['list'],{ok:true,drafts:[{_id:'fixture-draft',status:'pending_review',reviewVersion:'12'}],organizers:[]});
+  assert.equal(r.status,0,r.stdout+r.stderr);
+  assert.equal(r.request.url,'https://hackertrip-pgsql-d5e5tt2fe86e9c6-1445960691.ap-shanghai.app.tcloudbase.com/opsReviewSync');
+  assert.match(r.stdout,/审核版本 12/);
+});
+
+test('operations decision transmits the explicitly observed version', () => {
+  const r = runOps(['reject','fixture-organizer','--organizer','--expected-version','1796612345678','-r','fixture'],{ok:true,results:[{ok:true}]});
+  assert.equal(r.status,0,r.stdout+r.stderr);
+  assert.deepEqual(r.request.body,{action:'apply',items:[{kind:'organizer',id:'fixture-organizer',decision:'reject',reason:'fixture',expectedVersion:'1796612345678'}]});
+});
+
+test('missing or unsafe review versions fail before any network request', () => {
+  for (const version of [[],['--expected-version','9007199254740992']]) {
+    const r = runOps(['approve','fixture-draft',...version],{ok:true});
+    assert.notEqual(r.status,0);
+    assert.equal(r.request,null);
+    assert.match(r.stdout+r.stderr,/--expected-version/);
+  }
 });
 test('false relay consent is preserved', () => {
   const r = run({ ...form, relayRequested: false, relayConsent: false });
@@ -75,7 +127,7 @@ test('status rejects invalid credentials and HTTP errors', () => {
 });
 test('standard help and version do not scan a project or make HTTP requests', () => {
   for (const flag of ['--help', '-h', '--version', '-v']) {
-    const r = spawnSync(process.execPath, [cli, flag], { encoding: 'utf8', timeout: 5000 });
+    const r = spawnSync(cliRuntime, [cli, flag], { encoding: 'utf8', timeout: 5000 });
     assert.equal(r.status, 0); assert.doesNotMatch(r.stdout, /Scanning project|Fetching hackathons/);
     assert.match(r.stdout, flag.includes('h') ? /event-status/ : /^1\.4\.1\s*$/);
   }
@@ -83,7 +135,7 @@ test('standard help and version do not scan a project or make HTTP requests', ()
 test('organizer installation contains both skills and preserves existing edits without force', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ht-skills-contract-'));
   try {
-    const runInstall = (flags: string[] = []) => spawnSync(process.execPath, [cli, 'install-skills', '--organizer', '--dest', dir, ...flags], { encoding: 'utf8' });
+    const runInstall = (flags: string[] = []) => spawnSync(cliRuntime, [cli, 'install-skills', '--organizer', '--dest', dir, ...flags], { encoding: 'utf8' });
     assert.equal(runInstall().status, 0);
     assert.deepEqual(readdirSync(dir).sort(), ['HackerTrip-event-status', 'HackerTrip-submit-event']);
     const file = join(dir, 'HackerTrip-event-status/SKILL.md');

@@ -9,15 +9,14 @@ import { submitEvent } from '../lib/submit-event.mjs';
 import { installSkills } from '../lib/install-skills.mjs';
 import { eventStatus } from '../lib/event-status.mjs';
 import { opsCommand } from '../lib/ops.mjs';
-import { login, readConfig } from '../lib/login.mjs';
+import { login, readConfig, resolveSyncUrl } from '../lib/login.mjs';
 import { randomInt } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const API_URL = process.env.HACKERTRIP_API || 'https://hackertrip.space/api/match';
-const DEFAULT_SYNC_URL = 'https://test-1-d8gn28apcbf409627-1445960691.ap-shanghai.app.tcloudbase.com/pairSync';
 // login 之后凭证落在 ~/.hackertrip/config.json，优先级低于显式环境变量
 const SAVED = readConfig();
-const SYNC_URL = process.env.HACKERTRIP_SYNC_URL || SAVED.syncUrl || DEFAULT_SYNC_URL;
+const SYNC_URL = resolveSyncUrl(SAVED.syncUrl);
 const SYNC_TOKEN = process.env.HACKERTRIP_SYNC_TOKEN || SAVED.uploadToken || '';
 const SYNC_CODE = process.env.HACKERTRIP_SYNC_CODE || '';
 // 扫码绑定拿到的长期会话；有它就不需要一次性配对码
