@@ -129,7 +129,11 @@ test('standard help and version do not scan a project or make HTTP requests', ()
   for (const flag of ['--help', '-h', '--version', '-v']) {
     const r = spawnSync(cliRuntime, [cli, flag], { encoding: 'utf8', timeout: 5000 });
     assert.equal(r.status, 0); assert.doesNotMatch(r.stdout, /Scanning project|Fetching hackathons/);
-    assert.match(r.stdout, flag.includes('h') ? /event-status/ : /^1\.4\.1\s*$/);
+    if (flag.includes('h')) assert.match(r.stdout, /event-status/);
+    else {
+      const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+      assert.equal(r.stdout.trim(), version);
+    }
   }
 });
 test('organizer installation contains both skills and preserves existing edits without force', () => {
