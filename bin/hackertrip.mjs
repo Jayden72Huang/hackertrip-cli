@@ -11,6 +11,7 @@ import { eventStatus } from '../lib/event-status.mjs';
 import { opsCommand } from '../lib/ops.mjs';
 import { login, readConfig, resolveSyncUrl } from '../lib/login.mjs';
 import { accountWhoami, loginAccount, logoutAccount } from '../lib/device-auth.mjs';
+import { applicationsCommand } from '../lib/account-applications.mjs';
 import { randomInt } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
@@ -23,7 +24,7 @@ const SYNC_CODE = process.env.HACKERTRIP_SYNC_CODE || '';
 // 扫码绑定拿到的长期会话；有它就不需要一次性配对码
 const SYNC_SESSION = process.env.HACKERTRIP_SYNC_SESSION || SAVED.sessionToken || '';
 
-const KNOWN_COMMANDS = ['login', 'whoami', 'logout', 'match', 'publish-work', 'submit-event', 'event-status', 'event', 'install-skills', 'ops', 'help'];
+const KNOWN_COMMANDS = ['login', 'whoami', 'logout', 'applications', 'match', 'publish-work', 'submit-event', 'event-status', 'event', 'install-skills', 'ops', 'help'];
 
 function parseMatchArgs(args) {
   let projectPath = process.cwd();
@@ -225,6 +226,10 @@ ${B}COMMANDS${R}
   ${C}whoami${R}         查询当前已授权 CLI 的 HackerTrip 用户 ID。
   ${C}logout${R}         退出并撤销当前 CLI 设备。
 
+  ${C}applications${R}   读取本人报名、作品或保存报名草稿（需 login --account）。
+                  applications [list [赛事ID] | workspace | draft <赛事ID>]
+                  applications save <赛事ID> <草稿版本> <请求编号> <字段JSON文件>
+
 ${B}login options${R}
   --sync-url <url>      pairSync HTTP trigger URL（默认已内置，通常不用填）。
   --keep-qr             绑定成功后保留本地的小程序码图片，默认会删掉。
@@ -319,6 +324,8 @@ async function main() {
       return accountWhoami();
     case 'logout':
       return logoutAccount();
+    case 'applications':
+      return applicationsCommand(rest);
     case 'match':
       return runMatch(rest);
     case 'publish-work':
