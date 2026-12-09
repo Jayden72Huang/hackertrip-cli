@@ -1,6 +1,6 @@
 {
   "name": "hackertrip",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "description": "HackerTrip CLI — match hackathons, publish work, and save organizer drafts for manual confirmation",
   "type": "module",
   "bin": {
